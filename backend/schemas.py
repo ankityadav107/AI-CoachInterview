@@ -1,0 +1,175 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+DifficultyLevel = Literal["Easy", "Medium", "Hard"]
+InterviewStatus = Literal["active", "completed"]
+RecommendationType = Literal["Pass", "Fail"]
+PerformanceCategory = Literal["Excellent", "Good", "Adequate", "Weak"]
+
+
+def _normalize_text(value: str) -> str:
+    return " ".join(value.strip().split())
+
+
+class StrictBaseModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class StartInterviewRequest(StrictBaseModel):
+    topic: str = Field(..., min_length=2, max_length=100)
+    difficulty: DifficultyLevel
+
+    @field_validator("topic")
+    @classmethod
+    def validate_topic(cls, value: str) -> str:
+        normalized = _normalize_text(value)
+        if len(normalized) < 2:
+            raise ValueError("Topic must be at least 2 characters long.")
+        if any(ord(ch) < 32 for ch in normalized):
+            raise ValueError("Topic contains invalid control characters.")
+        return normalized
+
+
+class StartInterviewResponse(BaseModel):
+    interview_id: str
+    topic: str
+    difficulty: DifficultyLevel
+    status: InterviewStatus
+    message: str
+    question_count: int
+    max_questions: int
+    max_duration_seconds: int
+    started_at: datetime
+
+
+class MessageRequest(StrictBaseModel):
+    interview_id: str
+    answer: str = Field(..., min_length=1, max_length=5000)
+    client_message_id: str | None = Field(default=None, max_length=128)
+
+    @field_validator("interview_id")
+    @classmethod
+    def validate_interview_id(cls, value: str) -> str:
+        try:
+            UUID(value)
+        except ValueError as exc:
+            raise ValueError("Invalid interview_id format.") from exc
+        return value
+
+    @field_validator("answer")
+    @classmethod
+    def validate_answer(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Answer cannot be empty.")
+        return stripped
+
+
+class MessageResponse(BaseModel):
+    interview_id: str
+    message: str
+    is_complete: bool
+    status: InterviewStatus
+    question_count: int
+    max_questions: int
+    elapsed_seconds: int
+
+
+class EndInterviewRequest(StrictBaseModel):
+    interview_id: str
+
+    @field_validator("interview_id")
+    @classmethod
+    def validate_interview_id(cls, value: str) -> str:
+        try:
+            UUID(value)
+        except ValueError as exc:
+            raise ValueError("Invalid interview_id format.") from exc
+        return value
+
+
+class EndInterviewResponse(BaseModel):
+    interview_id: str
+    status: InterviewStatus
+    elapsed_seconds: int
+
+
+class TranscriptMessage(BaseModel):
+    role: Literal["assistant", "user"]
+    content: str
+
+
+class InterviewStateResponse(BaseModel):
+    interview_id: str
+    topic: str
+    difficulty: DifficultyLevel
+    status: InterviewStatus
+    messages: list[TranscriptMessage]
+    question_count: int
+    max_questions: int
+    max_duration_seconds: int
+    started_at: datetime
+    elapsed_seconds: int
+
+
+class GenerateReportRequest(StrictBaseModel):
+    interview_id: str
+
+    @field_validator("interview_id")
+    @classmethod
+    def validate_interview_id(cls, value: str) -> str:
+        try:
+            UUID(value)
+        except ValueError as exc:
+            raise ValueError("Invalid interview_id format.") from exc
+        return value
+
+
+class LLMReportPayload(BaseModel):
+    """Validates the raw JSON dictionary returned by llm_service.generate_interview_report."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    score: int = Field(..., ge=0, le=100)
+    strengths: str = Field(..., min_length=1)
+    weaknesses: str = Field(..., min_length=1)
+    revision_areas: str = Field(..., min_length=1)
+    verdict: str = Field(..., min_length=1)
+    recommendation: RecommendationType
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def reject_bool_or_float_score(cls, value: object) -> object:
+        if isinstance(value, bool) or isinstance(value, float):
+            raise ValueError("Score must be an integer between 0 and 100.")
+        return value
+
+    @field_validator("strengths", "weaknesses", "revision_areas", "verdict")
+    @classmethod
+    def validate_non_empty_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Report field must not be empty.")
+        return stripped
+
+
+class ReportResponse(BaseModel):
+    interview_id: str
+    topic: str
+    difficulty: DifficultyLevel
+    score: int = Field(..., ge=0, le=100)
+    strengths: str
+    weaknesses: str
+    revision_areas: str
+    verdict: str
+    recommendation: RecommendationType
+    performance_category: PerformanceCategory
+    pass_threshold: int
+
+
+class HealthResponse(BaseModel):
+    status: str
