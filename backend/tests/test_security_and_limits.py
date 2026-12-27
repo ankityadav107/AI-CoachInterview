@@ -220,24 +220,35 @@ class SecurityLimitsAndConcurrencyTests(unittest.TestCase):
                 self.assertNotIn("Traceback", raw)
                 self.assertNotIn("INTERVIEWER_SYSTEM_PROMPT", raw)
 
-    def test_cors_allows_configured_origin_and_blocks_unknown_origin(self) -> None:
-        allowed = self.client.options(
-            "/api/interview/start",
-            headers={
-                "Origin": "http://localhost:3000",
-                "Access-Control-Request-Method": "POST",
-            },
-        )
-        self.assertEqual(allowed.headers.get("access-control-allow-origin"), "http://localhost:3000")
+    def test_cors_allows_configured_and_vercel_origins_and_blocks_unknown(self) -> None:
+        for origin in [
+            "http://localhost:3000",
+            "https://ai-coach-interview-three.vercel.app",
+            "https://ai-coach-interview-git-main-ankitrao380-gmailcoms-projects.vercel.app",
+        ]:
+            with self.subTest(origin=origin):
+                allowed = self.client.options(
+                    "/api/interview/start",
+                    headers={
+                        "Origin": origin,
+                        "Access-Control-Request-Method": "POST",
+                    },
+                )
+                self.assertEqual(allowed.headers.get("access-control-allow-origin"), origin)
 
-        disallowed = self.client.options(
-            "/api/interview/start",
-            headers={
-                "Origin": "https://untrusted.example.com",
-                "Access-Control-Request-Method": "POST",
-            },
-        )
-        self.assertIsNone(disallowed.headers.get("access-control-allow-origin"))
+        for bad_origin in [
+            "https://untrusted.example.com",
+            "https://evil-app.vercel.app",
+        ]:
+            with self.subTest(bad_origin=bad_origin):
+                disallowed = self.client.options(
+                    "/api/interview/start",
+                    headers={
+                        "Origin": bad_origin,
+                        "Access-Control-Request-Method": "POST",
+                    },
+                )
+                self.assertIsNone(disallowed.headers.get("access-control-allow-origin"))
 
 
 class AsyncConcurrencyTests(unittest.IsolatedAsyncioTestCase):

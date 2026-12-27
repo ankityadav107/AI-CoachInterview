@@ -24,10 +24,12 @@ Copy `backend/.env.example` to `backend/.env` and set your Groq API key:
 
 ```env
 GROQ_API_KEY=your_groq_api_key_here
+GROQ_MODEL=openai/gpt-oss-120b
 MAX_INTERVIEW_QUESTIONS=8
 MAX_INTERVIEW_DURATION_SECONDS=1800
 PASS_SCORE_THRESHOLD=70
 CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+CORS_ORIGIN_REGEX=^https://ai-coach-interview(-[a-z0-9-]+)?\.vercel\.app$
 ```
 
 ### Frontend (`frontend/.env.local`)

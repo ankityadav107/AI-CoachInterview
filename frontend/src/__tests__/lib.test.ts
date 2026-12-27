@@ -13,6 +13,7 @@ import {
   checkHealth,
   getApiBaseUrl,
   startInterview,
+  warmUpBackend,
 } from "@/lib/api";
 
 describe("constants and storage utilities", () => {
@@ -152,5 +153,18 @@ describe("API client error handling and normalization", () => {
       status: 0,
       retryable: true,
     });
+  });
+
+  it("warms up backend health silently without throwing on failure", async () => {
+    const fetchSpy = vi
+      .spyOn(global, "fetch")
+      .mockRejectedValueOnce(new TypeError("Cold start network error"));
+
+    expect(() => warmUpBackend(true)).not.toThrow();
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/\/health$/),
+      expect.objectContaining({ method: "GET" })
+    );
   });
 });

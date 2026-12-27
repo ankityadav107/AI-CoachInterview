@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
 import { HeroSection } from "@/components/landing/HeroSection";
 import { TopicPreviewGrid } from "@/components/landing/TopicPreviewGrid";
 import { InterviewSetupCard } from "@/components/setup/InterviewSetupCard";
+import { warmUpBackend } from "@/lib/api";
 import { PREDEFINED_TOPICS } from "@/lib/constants";
 
 export default function HomePage() {
@@ -12,6 +13,13 @@ export default function HomePage() {
     PREDEFINED_TOPICS[0]
   );
   const topicTriggerRef = useRef<HTMLButtonElement>(null);
+  const warmedUpRef = useRef(false);
+
+  useEffect(() => {
+    if (warmedUpRef.current) return;
+    warmedUpRef.current = true;
+    warmUpBackend();
+  }, []);
 
   function scrollToConfiguration(focusTrigger = false) {
     const el = document.getElementById("configure");

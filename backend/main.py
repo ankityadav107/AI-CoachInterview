@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from config import CORS_ORIGINS
+from config import CORS_ORIGIN_REGEX, CORS_ORIGINS
 from routers.interview import router as interview_router
 from routers.report import router as report_router
 from schemas import HealthResponse
@@ -18,6 +18,7 @@ app = FastAPI(title="AI Interview Coach API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
+    allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -10,7 +10,8 @@ import type {
   StartInterviewResponse,
 } from "@/types/interview";
 
-const DEFAULT_TIMEOUT_MS = 35000;
+const DEFAULT_TIMEOUT_MS = 65000;
+const HEALTH_TIMEOUT_MS = 60000;
 
 export class ApiClientError extends Error {
   status: number;
@@ -169,5 +170,14 @@ export function generateReport(
 }
 
 export function checkHealth(): Promise<{ status: string }> {
-  return request<{ status: string }>("/health", { method: "GET" }, 5000);
+  return request<{ status: string }>("/health", { method: "GET" }, HEALTH_TIMEOUT_MS);
+}
+
+export function warmUpBackend(force = false): void {
+  if (!force && process.env.NODE_ENV === "test") {
+    return;
+  }
+  void checkHealth().catch(() => {
+    // Ignore background warm-up errors; interactive requests handle errors explicitly.
+  });
 }
