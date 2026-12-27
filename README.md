@@ -79,5 +79,5 @@ npm run build
 
 ## MVP Scope & Known Limitations
 
-- **In-memory session state**: Sessions and generated reports are held in process memory (`backend/services/session_store.py`) and are lost when the backend restarts. For multi-worker or production deployments, replace `InMemorySessionStore` with Redis or a persistent database.
-- **No authentication**: Designed for single-user local MVP practice without user accounts or saved historical dashboards.
+- **In-memory session & user state**: User accounts, auth revocation state, interviews, and generated reports are held in process memory (`backend/services/auth_store.py`, `backend/services/session_store.py`) and reset on backend restart. Persistent LevelDB storage and interview history are planned in Feature 2 (`feat/interview-history-persistence`).
+- **Authentication**: Account registration, login, logout, rate-limiting, Bearer session verification, and per-user session isolation (`POST /api/auth/*`) are active across all interview and report endpoints.
