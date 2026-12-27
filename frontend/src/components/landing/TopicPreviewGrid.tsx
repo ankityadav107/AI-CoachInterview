@@ -1,4 +1,5 @@
 import { PREDEFINED_TOPICS } from "@/lib/constants";
+import { logAction } from "@/lib/telemetry";
 import { Button } from "@/components/ui/button";
 
 interface TopicPreviewGridProps {
@@ -33,7 +34,12 @@ export function TopicPreviewGrid({
               variant={isActive ? "default" : "outline"}
               size="sm"
               className="rounded-full"
-              onClick={() => onSelectTopic(topic)}
+              onClick={() => {
+                logAction("topic_pill_selected", `Selected topic pill: ${topic}`, {
+                  metadata: { topic },
+                });
+                onSelectTopic(topic);
+              }}
             >
               {topic}
             </Button>

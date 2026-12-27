@@ -11,6 +11,7 @@ import {
   getStoredSession,
   saveStoredReport,
 } from "@/lib/constants";
+import { logAction, logClientError } from "@/lib/telemetry";
 import type { ChatMessage, InterviewReport } from "@/types/interview";
 import { EvaluationGrid } from "@/components/report/EvaluationGrid";
 import { ReportActions } from "@/components/report/ReportActions";
@@ -56,8 +57,15 @@ export default function ReportPage() {
           setReport(cachedReport);
           setIsLoading(false);
           setError(null);
+          logAction("report_page_loaded", "Loaded cached performance report", {
+            interviewId,
+          });
           return;
         }
+      } else {
+        logAction("report_retry_clicked", "Retrying performance report generation", {
+          interviewId,
+        });
       }
 
       if (fetchLockRef.current) return;
@@ -70,6 +78,13 @@ export default function ReportPage() {
         const generated = await generateReport({ interview_id: interviewId });
         saveStoredReport(generated);
         setReport(generated);
+        logAction("report_page_loaded", "Generated performance report", {
+          interviewId,
+          metadata: {
+            score: generated.score,
+            recommendation: generated.recommendation,
+          },
+        });
 
         if (!storedSession?.messages?.length) {
           try {
@@ -87,9 +102,16 @@ export default function ReportPage() {
         }
       } catch (err) {
         if (err instanceof ApiClientError) {
-          setError(err.message);
+          setError(
+            err.requestId
+              ? `${err.message} (Reference ID: ${err.requestId})`
+              : err.message
+          );
           setIsMissingSession(err.status === 404 || err.status === 422);
         } else {
+          logClientError("ui_unexpected_error", "load_report", err, {
+            interviewId,
+          });
           setError("Failed to generate your performance report. Please try again.");
         }
       } finally {

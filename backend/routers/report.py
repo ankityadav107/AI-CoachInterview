@@ -16,6 +16,7 @@ from schemas import (
 from services import llm_service
 from services.error_handlers import raise_safe_llm_http_error
 from services.session_store import session_store
+from services.telemetry import log_event
 
 router = APIRouter(prefix="/api/report", tags=["report"])
 
@@ -34,6 +35,14 @@ def _get_performance_category(score: int) -> PerformanceCategory:
 async def generate_report(payload: GenerateReportRequest) -> ReportResponse:
     session = session_store.get_session(payload.interview_id)
     if session is None:
+        log_event(
+            level="warning",
+            event="interview_not_found",
+            action="generate_report",
+            interview_id=payload.interview_id,
+            status_code=status.HTTP_404_NOT_FOUND,
+            message="Interview session not found when generating report",
+        )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Interview session not found.",
@@ -41,13 +50,36 @@ async def generate_report(payload: GenerateReportRequest) -> ReportResponse:
 
     async with session.lock:
         if session.report is not None:
+            log_event(
+                event="report_cache_hit",
+                action="generate_report",
+                interview_id=session.interview_id,
+                status_code=status.HTTP_200_OK,
+                message="Returned cached evaluation report",
+            )
             return session.report
 
         if not session.conversation_history:
+            log_event(
+                level="warning",
+                event="report_empty_interview",
+                action="generate_report",
+                interview_id=session.interview_id,
+                status_code=status.HTTP_400_BAD_REQUEST,
+                message="Cannot generate report for empty interview",
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot generate a report for an empty interview.",
             )
+
+        log_event(
+            event="report_generation_started",
+            action="generate_report",
+            interview_id=session.interview_id,
+            message="Generating interview performance report",
+            details={"topic": session.topic, "difficulty": session.difficulty},
+        )
 
         try:
             raw_report = await run_in_threadpool(
@@ -57,7 +89,7 @@ async def generate_report(payload: GenerateReportRequest) -> ReportResponse:
                 list(session.conversation_history),
             )
         except Exception as exc:
-            raise_safe_llm_http_error(exc, "generate_report")
+            raise_safe_llm_http_error(exc, "generate_report", interview_id=session.interview_id)
 
         try:
             validated = LLMReportPayload.model_validate(raw_report)
@@ -65,6 +97,7 @@ async def generate_report(payload: GenerateReportRequest) -> ReportResponse:
             raise_safe_llm_http_error(
                 ValueError(f"Invalid report schema: {exc}"),
                 "generate_report_validation",
+                interview_id=session.interview_id,
             )
 
         if session.status != "completed":
@@ -85,4 +118,18 @@ async def generate_report(payload: GenerateReportRequest) -> ReportResponse:
             pass_threshold=PASS_SCORE_THRESHOLD,
         )
         session.report = report
+
+        log_event(
+            event="report_generated",
+            action="generate_report",
+            interview_id=session.interview_id,
+            status_code=status.HTTP_200_OK,
+            message="Generated and validated performance report",
+            details={
+                "score": report.score,
+                "recommendation": report.recommendation,
+                "performance_category": report.performance_category,
+            },
+        )
+
         return report

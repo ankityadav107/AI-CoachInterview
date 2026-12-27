@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Loader2, Play, RotateCcw } from "lucide-react";
 
 import { ApiClientError, startInterview } from "@/lib/api";
+import { logAction, logClientError } from "@/lib/telemetry";
 import {
   CUSTOM_TOPIC_VALUE,
   DIFFICULTY_OPTIONS,
@@ -54,6 +55,7 @@ export function InterviewSetupCard({
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("Medium");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [errorRefId, setErrorRefId] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const submitLockRef = useRef(false);
 
@@ -89,18 +91,32 @@ export function InterviewSetupCard({
     if (errorMsg) {
       setValidationError(errorMsg);
       setApiError(null);
+      setErrorRefId(null);
+      logClientError("validation_error", "start_interview_setup", errorMsg, {
+        metadata: { topicOption: selectedTopicOption, difficulty },
+      });
       return;
     }
 
     setValidationError(null);
     setApiError(null);
+    setErrorRefId(null);
     submitLockRef.current = true;
     setIsStarting(true);
+
+    logAction("start_interview_clicked", "Starting technical interview", {
+      metadata: { topic: resolvedTopic, difficulty },
+    });
 
     try {
       const response = await startInterview({
         topic: resolvedTopic,
         difficulty,
+      });
+
+      logAction("start_interview_succeeded", "Interview started", {
+        interviewId: response.interview_id,
+        metadata: { topic: response.topic, difficulty: response.difficulty },
       });
 
       saveStoredSession({
@@ -123,11 +139,14 @@ export function InterviewSetupCard({
 
       router.push(`/interview/${response.interview_id}`);
     } catch (error) {
-      const message =
-        error instanceof ApiClientError
-          ? error.message
-          : "Could not start the interview. Please try again.";
-      setApiError(message);
+      if (error instanceof ApiClientError) {
+        setApiError(error.message);
+        setErrorRefId(error.requestId ?? null);
+      } else {
+        logClientError("ui_unexpected_error", "start_interview", error);
+        setApiError("Could not start the interview. Please try again.");
+        setErrorRefId(null);
+      }
       submitLockRef.current = false;
       setIsStarting(false);
     }
@@ -251,7 +270,14 @@ export function InterviewSetupCard({
             >
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{apiError}</span>
+                <div>
+                  <span>{apiError}</span>
+                  {errorRefId && (
+                    <span className="mt-0.5 block font-mono text-xs opacity-80">
+                      Reference ID: {errorRefId}
+                    </span>
+                  )}
+                </div>
               </div>
               <Button
                 type="button"

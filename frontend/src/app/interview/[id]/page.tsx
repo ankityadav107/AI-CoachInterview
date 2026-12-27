@@ -12,6 +12,7 @@ import {
   sendInterviewMessage,
 } from "@/lib/api";
 import { getStoredSession, saveStoredSession } from "@/lib/constants";
+import { logAction, logClientError } from "@/lib/telemetry";
 import type { ChatMessage, StoredInterviewSession } from "@/types/interview";
 import { AnswerComposer } from "@/components/interview/AnswerComposer";
 import { EndInterviewDialog } from "@/components/interview/EndInterviewDialog";
@@ -74,6 +75,9 @@ export default function InterviewRoomPage() {
       setElapsedSeconds(computeElapsedFromIso(stored.started_at));
       setLoadError(null);
       setIsHydrating(false);
+      logAction("interview_room_loaded", "Hydrated interview room from session storage", {
+        interviewId: stored.interview_id,
+      });
       return;
     }
 
@@ -99,12 +103,22 @@ export default function InterviewRoomPage() {
       saveStoredSession(hydrated);
       setSession(hydrated);
       setElapsedSeconds(remote.elapsed_seconds);
+      logAction("interview_room_loaded", "Hydrated interview room from backend", {
+        interviewId: hydrated.interview_id,
+      });
     } catch (error) {
-      const message =
-        error instanceof ApiClientError
-          ? error.message
-          : "Unable to load this interview session.";
-      setLoadError(message);
+      if (error instanceof ApiClientError) {
+        setLoadError(
+          error.requestId
+            ? `${error.message} (Reference ID: ${error.requestId})`
+            : error.message
+        );
+      } else {
+        logClientError("ui_unexpected_error", "hydrate_interview_session", error, {
+          interviewId,
+        });
+        setLoadError("Unable to load this interview session.");
+      }
     } finally {
       setIsHydrating(false);
     }
@@ -141,6 +155,11 @@ export default function InterviewRoomPage() {
     setSubmitError(null);
     setCanRetrySubmit(false);
 
+    logAction("submit_answer_clicked", "Submitting candidate answer", {
+      interviewId: session.interview_id,
+      metadata: { questionCount: session.question_count, answerLength: trimmed.length },
+    });
+
     try {
       const res = await sendInterviewMessage({
         interview_id: session.interview_id,
@@ -172,9 +191,17 @@ export default function InterviewRoomPage() {
       setElapsedSeconds(res.elapsed_seconds);
       setDraft("");
       pendingClientMsgIdRef.current = null;
+      logAction("submit_answer_succeeded", "Received AI interviewer response", {
+        interviewId: session.interview_id,
+        metadata: { isComplete: res.is_complete, questionCount: res.question_count },
+      });
     } catch (error) {
       if (error instanceof ApiClientError) {
-        setSubmitError(error.message);
+        setSubmitError(
+          error.requestId
+            ? `${error.message} (Reference ID: ${error.requestId})`
+            : error.message
+        );
         setCanRetrySubmit(error.retryable);
         if (error.status === 409 && error.message.toLowerCase().includes("completed")) {
           const completedSession: StoredInterviewSession = {
@@ -185,6 +212,9 @@ export default function InterviewRoomPage() {
           setSession(completedSession);
         }
       } else {
+        logClientError("ui_unexpected_error", "submit_answer", error, {
+          interviewId: session.interview_id,
+        });
         setSubmitError("Failed to submit your answer. Please try again.");
         setCanRetrySubmit(true);
       }
@@ -199,6 +229,10 @@ export default function InterviewRoomPage() {
     setIsEnding(true);
     setEndError(null);
 
+    logAction("end_interview_confirmed", "Confirming early interview end", {
+      interviewId: session.interview_id,
+    });
+
     try {
       const res = await endInterview({ interview_id: session.interview_id });
       const updated: StoredInterviewSession = {
@@ -210,11 +244,18 @@ export default function InterviewRoomPage() {
       setElapsedSeconds(res.elapsed_seconds);
       setShowEndDialog(false);
     } catch (error) {
-      const message =
-        error instanceof ApiClientError
-          ? error.message
-          : "Unable to end the interview right now. Please try again.";
-      setEndError(message);
+      if (error instanceof ApiClientError) {
+        setEndError(
+          error.requestId
+            ? `${error.message} (Reference ID: ${error.requestId})`
+            : error.message
+        );
+      } else {
+        logClientError("ui_unexpected_error", "end_interview", error, {
+          interviewId: session.interview_id,
+        });
+        setEndError("Unable to end the interview right now. Please try again.");
+      }
     } finally {
       setIsEnding(false);
     }
@@ -275,6 +316,9 @@ export default function InterviewRoomPage() {
         onRequestEnd={() => {
           setEndError(null);
           setShowEndDialog(true);
+          logAction("end_interview_dialog_opened", "Opened end interview confirmation", {
+            interviewId: session.interview_id,
+          });
         }}
       />
 
@@ -289,8 +333,18 @@ export default function InterviewRoomPage() {
           }
         }}
         onSubmit={() => void handleSendAnswer()}
-        onRetry={() => void handleSendAnswer()}
-        onViewReport={() => router.push(`/report/${session.interview_id}`)}
+        onRetry={() => {
+          logAction("submit_answer_retried", "Retrying failed answer submission", {
+            interviewId: session.interview_id,
+          });
+          void handleSendAnswer();
+        }}
+        onViewReport={() => {
+          logAction("view_report_clicked", "Navigating to performance report", {
+            interviewId: session.interview_id,
+          });
+          router.push(`/report/${session.interview_id}`);
+        }}
         isSubmitting={isSubmitting}
         isCompleted={session.status === "completed"}
         error={submitError}
@@ -301,7 +355,12 @@ export default function InterviewRoomPage() {
         open={showEndDialog}
         isEnding={isEnding}
         error={endError}
-        onCancel={() => setShowEndDialog(false)}
+        onCancel={() => {
+          logAction("end_interview_cancelled", "Cancelled early interview end", {
+            interviewId: session.interview_id,
+          });
+          setShowEndDialog(false);
+        }}
         onConfirm={() => void handleConfirmEnd()}
       />
     </div>

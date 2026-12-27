@@ -1,52 +1,96 @@
 from __future__ import annotations
 
-import logging
-
 import groq
 from fastapi import HTTPException, status
 
-logger = logging.getLogger(__name__)
+from services.telemetry import log_event
 
 
-def raise_safe_llm_http_error(exc: Exception, context: str) -> None:
-    """Translate internal/LLM exceptions into safe, consistent HTTP errors."""
+def raise_safe_llm_http_error(
+    exc: Exception,
+    context: str,
+    interview_id: str | None = None,
+) -> None:
+    """Translate internal/LLM exceptions into safe HTTP errors and log centrally."""
     if isinstance(exc, groq.RateLimitError):
-        logger.warning("Groq rate limit encountered during %s", context)
+        log_event(
+            level="warning",
+            event="llm_rate_limit",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            message="Groq rate limit encountered",
+        )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="The AI service is currently rate-limited. Please wait a moment and try again.",
         ) from exc
 
     if isinstance(exc, (groq.APITimeoutError, TimeoutError)):
-        logger.warning("Groq request timed out during %s", context)
+        log_event(
+            level="warning",
+            event="llm_timeout",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            message="Groq request timed out",
+        )
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="The AI service timed out while generating a response. Please try again.",
         ) from exc
 
     if isinstance(exc, groq.APIConnectionError):
-        logger.error("Groq connection failure during %s", context)
+        log_event(
+            level="error",
+            event="llm_connection_error",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            message="Groq connection failure",
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Unable to reach the AI service. Please check your connection and try again.",
         ) from exc
 
     if isinstance(exc, groq.AuthenticationError):
-        logger.error("Groq authentication error during %s", context)
+        log_event(
+            level="error",
+            event="llm_auth_error",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            message="Groq authentication error",
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The AI service credentials are invalid or missing.",
         ) from exc
 
     if isinstance(exc, groq.NotFoundError):
-        logger.error("Groq model/resource not found during %s", context)
+        log_event(
+            level="error",
+            event="llm_model_not_found",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            message="Configured Groq model unavailable",
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The configured AI model is unavailable on the server. Please contact the administrator.",
         ) from exc
 
     if isinstance(exc, (groq.APIStatusError, groq.GroqError)):
-        logger.error("Groq API error during %s: status=%s", context, getattr(exc, "status_code", "unknown"))
+        log_event(
+            level="error",
+            event="llm_api_error",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            message=f"Groq API error: status={getattr(exc, 'status_code', 'unknown')}",
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The AI service returned an error. Please try again.",
@@ -55,18 +99,40 @@ def raise_safe_llm_http_error(exc: Exception, context: str) -> None:
     if isinstance(exc, ValueError):
         message = str(exc)
         if "GROQ_API_KEY" in message:
-            logger.error("Missing GROQ_API_KEY during %s", context)
+            log_event(
+                level="error",
+                event="llm_missing_api_key",
+                action=context,
+                interview_id=interview_id,
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                message="Missing GROQ_API_KEY on server",
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="The AI service is not configured on the server.",
             ) from exc
-        logger.warning("Validation/parsing error during %s", context)
+        log_event(
+            level="warning",
+            event="llm_invalid_output",
+            action=context,
+            interview_id=interview_id,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            message=f"Validation or parsing failure during {context}",
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Received an invalid response from the AI service. Please try again.",
         ) from exc
 
-    logger.exception("Unexpected error during %s", context)
+    log_event(
+        level="error",
+        event="llm_unexpected_error",
+        action=context,
+        interview_id=interview_id,
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        message=f"Unexpected error during {context}: {type(exc).__name__}",
+        exc_info=exc,
+    )
     raise HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="An unexpected error occurred while processing your request.",

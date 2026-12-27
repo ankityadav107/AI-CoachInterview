@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronUp, PlusCircle } from "lucide-react";
 import type { ChatMessage } from "@/types/interview";
+import { logAction } from "@/lib/telemetry";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MessageBubble } from "@/components/interview/MessageBubble";
@@ -22,7 +23,13 @@ export function ReportActions({ messages }: ReportActionsProps) {
           <Button
             type="button"
             variant="outline"
-            onClick={() => setShowTranscript((prev) => !prev)}
+            onClick={() =>
+              setShowTranscript((prev) => {
+                const next = !prev;
+                logAction("transcript_toggled", next ? "Opened transcript" : "Closed transcript");
+                return next;
+              })
+            }
           >
             {showTranscript ? (
               <>

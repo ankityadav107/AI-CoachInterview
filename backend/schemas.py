@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -173,3 +173,30 @@ class ReportResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+
+
+class FrontendLogPayload(StrictBaseModel):
+    level: Literal["info", "warn", "error"] = "info"
+    event: str = Field(..., min_length=1, max_length=100)
+    action: str = Field(..., min_length=1, max_length=100)
+    route: str | None = Field(default=None, max_length=300)
+    interview_id: str | None = Field(default=None, max_length=128)
+    request_id: str | None = Field(default=None, max_length=64)
+    status_code: int | None = Field(default=None, ge=0, le=599)
+    message: str = Field(..., min_length=1, max_length=2000)
+    stack: str | None = Field(default=None, max_length=4000)
+    metadata: dict[str, Any] | None = None
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_metadata_size(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        if len(value) > 20:
+            raise ValueError("Metadata cannot exceed 20 keys.")
+        return value
+
+
+class FrontendLogResponse(BaseModel):
+    accepted: bool
+    request_id: str | None = None

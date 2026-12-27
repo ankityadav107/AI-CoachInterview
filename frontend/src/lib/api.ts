@@ -9,6 +9,7 @@ import type {
   StartInterviewRequest,
   StartInterviewResponse,
 } from "@/types/interview";
+import { createRequestId, logClientError } from "@/lib/telemetry";
 
 const DEFAULT_TIMEOUT_MS = 65000;
 const HEALTH_TIMEOUT_MS = 60000;
@@ -16,12 +17,19 @@ const HEALTH_TIMEOUT_MS = 60000;
 export class ApiClientError extends Error {
   status: number;
   retryable: boolean;
+  requestId?: string;
 
-  constructor(message: string, status: number, retryable: boolean) {
+  constructor(
+    message: string,
+    status: number,
+    retryable: boolean,
+    requestId?: string
+  ) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.retryable = retryable;
+    this.requestId = requestId;
   }
 }
 
@@ -49,25 +57,45 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+function extractBodyRequestId(payload: unknown): string | undefined {
+  if (payload && typeof payload === "object") {
+    const val = (payload as Record<string, unknown>).request_id;
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
+interface RequestOptions {
+  timeoutMs?: number;
+  interviewId?: string;
+  silentTelemetry?: boolean;
+}
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
-  timeoutMs: number = DEFAULT_TIMEOUT_MS
+  options: RequestOptions = {}
 ): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const requestId = createRequestId();
 
   try {
     const response = await fetch(`${getApiBaseUrl()}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
+        "X-Request-ID": requestId,
         ...(init.headers || {}),
       },
       signal: controller.signal,
     });
 
-    const contentType = response.headers.get("content-type") || "";
+    const headerRequestId = response.headers?.get("x-request-id") || undefined;
+    const contentType = response.headers?.get("content-type") || "";
     let parsedBody: unknown = null;
 
     if (contentType.includes("application/json")) {
@@ -83,6 +111,9 @@ async function request<T>(
       }
     }
 
+    const resolvedRequestId =
+      extractBodyRequestId(parsedBody) || headerRequestId || requestId;
+
     if (!response.ok) {
       const fallback =
         response.status === 404
@@ -91,34 +122,57 @@ async function request<T>(
       const message = extractErrorMessage(parsedBody, fallback);
       const retryable =
         response.status >= 500 || response.status === 429 || response.status === 408;
-      throw new ApiClientError(message, response.status, retryable);
+      throw new ApiClientError(
+        message,
+        response.status,
+        retryable,
+        resolvedRequestId
+      );
     }
 
     if (parsedBody === null) {
       throw new ApiClientError(
         "Received an unexpected empty response from the server.",
         response.status,
-        true
+        true,
+        resolvedRequestId
       );
     }
 
     return parsedBody as T;
   } catch (error) {
+    let normalizedError: ApiClientError;
     if (error instanceof ApiClientError) {
-      throw error;
-    }
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ApiClientError(
+      normalizedError = error;
+    } else if (error instanceof DOMException && error.name === "AbortError") {
+      normalizedError = new ApiClientError(
         "The request timed out while waiting for the AI interviewer. Please try again.",
         504,
-        true
+        true,
+        requestId
+      );
+    } else {
+      normalizedError = new ApiClientError(
+        "Unable to reach the backend server. Ensure the FastAPI server is running and try again.",
+        0,
+        true,
+        requestId
       );
     }
-    throw new ApiClientError(
-      "Unable to reach the backend server. Ensure the FastAPI server is running and try again.",
-      0,
-      true
-    );
+
+    if (!options.silentTelemetry) {
+      logClientError("api_error", path, normalizedError, {
+        requestId: normalizedError.requestId,
+        statusCode: normalizedError.status,
+        interviewId: options.interviewId,
+        metadata: {
+          method: init.method ?? "GET",
+          retryable: normalizedError.retryable,
+        },
+      });
+    }
+
+    throw normalizedError;
   } finally {
     clearTimeout(timeoutId);
   }
@@ -138,46 +192,63 @@ export function getInterviewState(
 ): Promise<InterviewStateResponse> {
   return request<InterviewStateResponse>(
     `/api/interview/${encodeURIComponent(interviewId)}`,
-    { method: "GET" }
+    { method: "GET" },
+    { interviewId }
   );
 }
 
 export function sendInterviewMessage(
   payload: SendMessageRequest
 ): Promise<SendMessageResponse> {
-  return request<SendMessageResponse>("/api/interview/message", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request<SendMessageResponse>(
+    "/api/interview/message",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { interviewId: payload.interview_id }
+  );
 }
 
 export function endInterview(
   payload: EndInterviewRequest
 ): Promise<EndInterviewResponse> {
-  return request<EndInterviewResponse>("/api/interview/end", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request<EndInterviewResponse>(
+    "/api/interview/end",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { interviewId: payload.interview_id }
+  );
 }
 
 export function generateReport(
   payload: GenerateReportRequest
 ): Promise<InterviewReport> {
-  return request<InterviewReport>("/api/report/generate", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return request<InterviewReport>(
+    "/api/report/generate",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { interviewId: payload.interview_id }
+  );
 }
 
-export function checkHealth(): Promise<{ status: string }> {
-  return request<{ status: string }>("/health", { method: "GET" }, HEALTH_TIMEOUT_MS);
+export function checkHealth(silentTelemetry = false): Promise<{ status: string }> {
+  return request<{ status: string }>(
+    "/health",
+    { method: "GET" },
+    { timeoutMs: HEALTH_TIMEOUT_MS, silentTelemetry }
+  );
 }
 
 export function warmUpBackend(force = false): void {
   if (!force && process.env.NODE_ENV === "test") {
     return;
   }
-  void checkHealth().catch(() => {
+  void checkHealth(true).catch(() => {
     // Ignore background warm-up errors; interactive requests handle errors explicitly.
   });
 }
