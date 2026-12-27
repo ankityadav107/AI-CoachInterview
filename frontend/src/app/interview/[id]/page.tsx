@@ -14,6 +14,7 @@ import {
 import { getStoredSession, saveStoredSession } from "@/lib/constants";
 import { logAction, logClientError } from "@/lib/telemetry";
 import type { ChatMessage, StoredInterviewSession } from "@/types/interview";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { AnswerComposer } from "@/components/interview/AnswerComposer";
 import { EndInterviewDialog } from "@/components/interview/EndInterviewDialog";
 import { InterviewHeader } from "@/components/interview/InterviewHeader";
@@ -41,6 +42,14 @@ function computeElapsedFromIso(startedAtIso: string): number {
 }
 
 export default function InterviewRoomPage() {
+  return (
+    <ProtectedRoute>
+      <InterviewRoomContent />
+    </ProtectedRoute>
+  );
+}
+
+function InterviewRoomContent() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const interviewId = typeof params?.id === "string" ? params.id : "";

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  clearUserCachedInterviews,
   formatDuration,
   getPerformanceCategory,
   getStoredReport,
@@ -8,6 +9,7 @@ import {
   saveStoredReport,
   saveStoredSession,
 } from "@/lib/constants";
+import { clearAuthState, saveAuthState } from "@/lib/auth";
 import {
   ApiClientError,
   checkHealth,
@@ -80,10 +82,38 @@ describe("constants and storage utilities", () => {
     expect(getStoredReport(id)?.score).toBe(90);
 
     // Corrupted JSON should return null without throwing
-    window.sessionStorage.setItem(`ai_coach_interview_session_${id}`, "{bad-json");
-    window.sessionStorage.setItem(`ai_coach_interview_report_${id}`, "{bad-json");
+    window.sessionStorage.setItem(`ai_coach_interview_session_anonymous_${id}`, "{bad-json");
+    window.sessionStorage.setItem(`ai_coach_interview_report_anonymous_${id}`, "{bad-json");
     expect(getStoredSession(id)).toBeNull();
     expect(getStoredReport(id)).toBeNull();
+
+    // User-scoped cache isolation prevents cross-user leaks
+    saveAuthState({
+      access_token: "tok-a",
+      token_type: "bearer",
+      expires_in: 3600,
+      user: { id: "user-a", name: "A", email: "a@test.com", created_at: "2026-12-27T00:00:00Z" },
+    });
+    saveStoredSession({
+      interview_id: id,
+      topic: "User A Topic",
+      difficulty: "Easy",
+      status: "active",
+      messages: [],
+      question_count: 1,
+      max_questions: 8,
+      max_duration_seconds: 1800,
+      started_at: "2026-12-27T00:00:00Z",
+    });
+    saveAuthState({
+      access_token: "tok-b",
+      token_type: "bearer",
+      expires_in: 3600,
+      user: { id: "user-b", name: "B", email: "b@test.com", created_at: "2026-12-27T00:00:00Z" },
+    });
+    expect(getStoredSession(id)).toBeNull();
+    clearUserCachedInterviews();
+    clearAuthState();
   });
 });
 

@@ -20,6 +20,7 @@ from schemas import DifficultyLevel, InterviewStatus, ReportResponse
 @dataclass
 class InterviewSession:
     interview_id: str
+    user_id: str
     topic: str
     difficulty: DifficultyLevel
     status: InterviewStatus = "active"
@@ -43,6 +44,7 @@ class InMemorySessionStore:
 
     def create_session(
         self,
+        user_id: str,
         topic: str,
         difficulty: DifficultyLevel,
         initial_message: str,
@@ -51,6 +53,7 @@ class InMemorySessionStore:
         interview_id = str(uuid4())
         session = InterviewSession(
             interview_id=interview_id,
+            user_id=user_id,
             topic=topic,
             difficulty=difficulty,
             status=status,

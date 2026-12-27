@@ -32,7 +32,7 @@ async function waitForHttpOk(url, timeoutMs = 45000) {
   let lastError = null;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
       if (res.ok) return;
       lastError = new Error(`HTTP ${res.status}`);
     } catch (err) {
@@ -82,12 +82,11 @@ async function runE2E() {
   backendProc.stdout.on("data", (d) => logs.push(`[backend] ${d.toString().trim()}`));
   backendProc.stderr.on("data", (d) => logs.push(`[backend] ${d.toString().trim()}`));
 
-  // Use next dev so NEXT_PUBLIC_API_BASE_URL from env overrides .env.local cleanly
+  // Use next dev directly via Node so NEXT_PUBLIC_API_BASE_URL from env overrides .env.local cleanly
+  const nextBin = path.join(FRONTEND_DIR, "node_modules", "next", "dist", "bin", "next");
   const frontendProc = spawn(
-    process.platform === "win32" ? "cmd.exe" : "npx",
-    process.platform === "win32"
-      ? ["/c", "npx", "next", "dev", "-H", "127.0.0.1", "-p", String(FRONTEND_PORT)]
-      : ["next", "dev", "-H", "127.0.0.1", "-p", String(FRONTEND_PORT)],
+    process.execPath,
+    [nextBin, "dev", "-H", "127.0.0.1", "-p", String(FRONTEND_PORT)],
     {
       cwd: FRONTEND_DIR,
       env: {
@@ -104,7 +103,9 @@ async function runE2E() {
   try {
     console.log("Waiting for FastAPI backend and Next.js frontend...");
     await waitForHttpOk(`${BACKEND_URL}/health`, 30000);
+    console.log("Backend ready. Waiting for Next.js frontend...");
     await waitForHttpOk(`${FRONTEND_URL}/`, 90000);
+    console.log("Frontend ready. Launching Chromium...");
 
     browser = await chromium.launch({
       executablePath: browserPath,
@@ -134,9 +135,10 @@ async function runE2E() {
       }
     });
 
-    // 1. Landing page render + mobile layout overflow check
+    // 1. Landing page render + mobile layout overflow check + unauthenticated setup gate
     await page.goto(FRONTEND_URL, { waitUntil: "networkidle" });
     await page.getByRole("heading", { name: /sharpen your technical interviews/i }).waitFor();
+    await page.getByText(/sign in to launch and isolate your personal interview session/i).waitFor();
 
     await page.setViewportSize({ width: 375, height: 812 });
     const hasMobileOverflow = await page.evaluate(
@@ -146,6 +148,22 @@ async function runE2E() {
       throw new Error("Detected horizontal overflow on 375px mobile viewport.");
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 1b. Protected route redirects unauthenticated users to /login
+    await page.goto(`${FRONTEND_URL}/interview/00000000-0000-4000-8000-000000000000`, {
+      waitUntil: "networkidle",
+    });
+    await page.waitForURL(/\/login\?next=/);
+
+    // 1c. Navigate to /register, create a new account, and land on /
+    await page.goto(`${FRONTEND_URL}/register`, { waitUntil: "networkidle" });
+    const testEmail = `e2e-${Date.now()}@example.com`;
+    await page.getByLabel(/full name/i).fill("E2E Candidate");
+    await page.getByLabel(/email/i).fill(testEmail);
+    await page.getByLabel(/password/i).fill("E2ePassword1");
+    await page.getByRole("button", { name: /create account/i }).click();
+    await page.waitForURL(`${FRONTEND_URL}/`);
+    await page.getByText("E2E Candidate").waitFor();
 
     // 2. Client-side custom topic validation check
     await page.locator("#topic-select").click();
@@ -193,9 +211,17 @@ async function runE2E() {
     await page.getByRole("button", { name: /review transcript/i }).click();
     await page.getByText("Interview Transcript", { exact: true }).waitFor();
 
-    // 7. Return home
+    // 7. Return home and test Sign Out + Sign In
     await page.getByRole("link", { name: /start another interview/i }).click();
     await page.waitForURL(`${FRONTEND_URL}/`);
+
+    await page.getByRole("button", { name: /sign out/i }).click();
+    await page.waitForURL(`${FRONTEND_URL}/login`);
+    await page.getByLabel(/email/i).fill(testEmail);
+    await page.getByLabel(/password/i).fill("E2ePassword1");
+    await page.getByRole("button", { name: /sign in/i }).click();
+    await page.waitForURL(`${FRONTEND_URL}/`);
+    await page.getByText("E2E Candidate").waitFor();
 
     if (consoleErrors.length || pageErrors.length || serverErrors.length) {
       throw new Error(

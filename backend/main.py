@@ -11,14 +11,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from config import CORS_ORIGIN_REGEX, CORS_ORIGINS
+from config import AUTH_EPHEMERAL_SECRET_USED, CORS_ORIGIN_REGEX, CORS_ORIGINS
+from routers.auth import router as auth_router
 from routers.interview import router as interview_router
 from routers.report import router as report_router
 from routers.telemetry import router as telemetry_router
 from schemas import HealthResponse
-from services.telemetry import configure_logging, log_event, request_id_ctx
+from services.telemetry import configure_logging, log_event, request_id_ctx, user_id_ctx
 
 configure_logging()
+if AUTH_EPHEMERAL_SECRET_USED:
+    log_event(
+        level="warning",
+        event="auth_ephemeral_secret",
+        action="startup",
+        message="AUTH_SECRET_KEY is not configured; using ephemeral per-process secret.",
+    )
 
 app = FastAPI(title="AI Interview Coach API")
 
@@ -48,11 +56,14 @@ def _resolve_request_id(request: Request) -> str:
 async def request_logging_middleware(request: Request, call_next):
     req_id = _resolve_request_id(request)
     token = request_id_ctx.set(req_id)
+    user_token = user_id_ctx.set(None)
     start_time = time.perf_counter()
 
     try:
         response = await call_next(request)
     finally:
+        captured_user_id = getattr(request.state, "user_id", None) or user_id_ctx.get()
+        user_id_ctx.reset(user_token)
         request_id_ctx.reset(token)
 
     duration_ms = int((time.perf_counter() - start_time) * 1000)
@@ -77,6 +88,7 @@ async def request_logging_middleware(request: Request, call_next):
         action=f"{request.method} {path}",
         route=path,
         request_id=req_id,
+        user_id=captured_user_id,
         status_code=status_code,
         duration_ms=duration_ms,
         message=f"{request.method} {path} -> {status_code} ({duration_ms}ms)",
@@ -84,6 +96,7 @@ async def request_logging_middleware(request: Request, call_next):
     return response
 
 
+app.include_router(auth_router)
 app.include_router(interview_router)
 app.include_router(report_router)
 app.include_router(telemetry_router)

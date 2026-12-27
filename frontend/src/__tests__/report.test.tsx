@@ -2,18 +2,34 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { saveAuthState } from "@/lib/auth";
+import { AuthProvider } from "@/context/AuthContext";
 import ReportPage from "@/app/report/[id]/page";
 
 const REPORT_INTERVIEW_ID = "33333333-3333-4333-8333-333333333333";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: REPORT_INTERVIEW_ID }),
+  usePathname: () => `/report/${REPORT_INTERVIEW_ID}`,
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
 describe("ReportPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.sessionStorage.clear();
+    window.localStorage.clear();
+    saveAuthState({
+      access_token: "test-token",
+      token_type: "bearer",
+      expires_in: 3600,
+      user: {
+        id: "user-1",
+        name: "Test User",
+        email: "test@example.com",
+        created_at: "2026-12-27T00:00:00Z",
+      },
+    });
   });
 
   it("renders score, performance category, pass badge, and revision areas", async () => {
@@ -57,7 +73,11 @@ describe("ReportPage", () => {
         )
       );
 
-    render(<ReportPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <ReportPage />
+      </AuthProvider>
+    );
 
     expect(await screen.findByText("88")).toBeInTheDocument();
     expect(screen.getByText("Excellent")).toBeInTheDocument();
@@ -107,7 +127,11 @@ describe("ReportPage", () => {
         })
       );
 
-    render(<ReportPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <ReportPage />
+      </AuthProvider>
+    );
 
     expect(
       await screen.findByText(/report generation failed/i)

@@ -4,6 +4,7 @@ import type {
   PerformanceCategory,
   StoredInterviewSession,
 } from "@/types/interview";
+import { getStoredAuthState } from "@/lib/auth";
 
 export const PREDEFINED_TOPICS = [
   "JavaScript",
@@ -71,11 +72,20 @@ export function parseRevisionAreas(revisionAreas: string): string[] {
 const SESSION_KEY_PREFIX = "ai_coach_interview_session_";
 const REPORT_KEY_PREFIX = "ai_coach_interview_report_";
 
-export function saveStoredSession(session: StoredInterviewSession): void {
+function getStorageUserScope(explicitUserId?: string): string {
+  const userId = explicitUserId || getStoredAuthState()?.user.id || "anonymous";
+  return userId.replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+export function saveStoredSession(
+  session: StoredInterviewSession,
+  userId?: string
+): void {
   if (typeof window === "undefined") return;
   try {
+    const scope = getStorageUserScope(userId);
     window.sessionStorage.setItem(
-      `${SESSION_KEY_PREFIX}${session.interview_id}`,
+      `${SESSION_KEY_PREFIX}${scope}_${session.interview_id}`,
       JSON.stringify(session)
     );
   } catch {
@@ -83,10 +93,16 @@ export function saveStoredSession(session: StoredInterviewSession): void {
   }
 }
 
-export function getStoredSession(interviewId: string): StoredInterviewSession | null {
+export function getStoredSession(
+  interviewId: string,
+  userId?: string
+): StoredInterviewSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.sessionStorage.getItem(`${SESSION_KEY_PREFIX}${interviewId}`);
+    const scope = getStorageUserScope(userId);
+    const raw = window.sessionStorage.getItem(
+      `${SESSION_KEY_PREFIX}${scope}_${interviewId}`
+    );
     if (!raw) return null;
     return JSON.parse(raw) as StoredInterviewSession;
   } catch {
@@ -94,11 +110,15 @@ export function getStoredSession(interviewId: string): StoredInterviewSession | 
   }
 }
 
-export function saveStoredReport(report: InterviewReport): void {
+export function saveStoredReport(
+  report: InterviewReport,
+  userId?: string
+): void {
   if (typeof window === "undefined") return;
   try {
+    const scope = getStorageUserScope(userId);
     window.sessionStorage.setItem(
-      `${REPORT_KEY_PREFIX}${report.interview_id}`,
+      `${REPORT_KEY_PREFIX}${scope}_${report.interview_id}`,
       JSON.stringify(report)
     );
   } catch {
@@ -106,13 +126,40 @@ export function saveStoredReport(report: InterviewReport): void {
   }
 }
 
-export function getStoredReport(interviewId: string): InterviewReport | null {
+export function getStoredReport(
+  interviewId: string,
+  userId?: string
+): InterviewReport | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.sessionStorage.getItem(`${REPORT_KEY_PREFIX}${interviewId}`);
+    const scope = getStorageUserScope(userId);
+    const raw = window.sessionStorage.getItem(
+      `${REPORT_KEY_PREFIX}${scope}_${interviewId}`
+    );
     if (!raw) return null;
     return JSON.parse(raw) as InterviewReport;
   } catch {
     return null;
+  }
+}
+
+export function clearUserCachedInterviews(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (
+        key &&
+        (key.startsWith(SESSION_KEY_PREFIX) || key.startsWith(REPORT_KEY_PREFIX))
+      ) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
   }
 }

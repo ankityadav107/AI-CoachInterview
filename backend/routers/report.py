@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
@@ -14,8 +14,9 @@ from schemas import (
     ReportResponse,
 )
 from services import llm_service
+from services.auth_service import get_current_user, get_owned_session
+from services.auth_store import UserRecord
 from services.error_handlers import raise_safe_llm_http_error
-from services.session_store import session_store
 from services.telemetry import log_event
 
 router = APIRouter(prefix="/api/report", tags=["report"])
@@ -32,21 +33,11 @@ def _get_performance_category(score: int) -> PerformanceCategory:
 
 
 @router.post("/generate", response_model=ReportResponse)
-async def generate_report(payload: GenerateReportRequest) -> ReportResponse:
-    session = session_store.get_session(payload.interview_id)
-    if session is None:
-        log_event(
-            level="warning",
-            event="interview_not_found",
-            action="generate_report",
-            interview_id=payload.interview_id,
-            status_code=status.HTTP_404_NOT_FOUND,
-            message="Interview session not found when generating report",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Interview session not found.",
-        )
+async def generate_report(
+    payload: GenerateReportRequest,
+    current_user: UserRecord = Depends(get_current_user),
+) -> ReportResponse:
+    session = get_owned_session(payload.interview_id, current_user, "generate_report")
 
     async with session.lock:
         if session.report is not None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 
 from config import MAX_INTERVIEW_DURATION_SECONDS, MAX_INTERVIEW_QUESTIONS
@@ -18,6 +18,8 @@ from schemas import (
     TranscriptMessage,
 )
 from services import llm_service
+from services.auth_service import get_current_user, get_owned_session
+from services.auth_store import UserRecord
 from services.error_handlers import raise_safe_llm_http_error
 from services.session_store import session_store
 from services.telemetry import log_event
@@ -26,10 +28,14 @@ router = APIRouter(prefix="/api/interview", tags=["interview"])
 
 
 @router.post("/start", response_model=StartInterviewResponse, status_code=status.HTTP_201_CREATED)
-async def start_interview(payload: StartInterviewRequest) -> StartInterviewResponse:
+async def start_interview(
+    payload: StartInterviewRequest,
+    current_user: UserRecord = Depends(get_current_user),
+) -> StartInterviewResponse:
     log_event(
         event="interview_start_requested",
         action="start_interview",
+        user_id=current_user.user_id,
         message="Starting new interview session",
         details={"topic": payload.topic, "difficulty": payload.difficulty},
     )
@@ -59,6 +65,7 @@ async def start_interview(payload: StartInterviewRequest) -> StartInterviewRespo
 
     initial_status = "completed" if is_complete else "active"
     session = session_store.create_session(
+        user_id=current_user.user_id,
         topic=payload.topic,
         difficulty=payload.difficulty,
         initial_message=cleaned_message,
@@ -68,6 +75,7 @@ async def start_interview(payload: StartInterviewRequest) -> StartInterviewRespo
         event="interview_started",
         action="start_interview",
         interview_id=session.interview_id,
+        user_id=current_user.user_id,
         status_code=status.HTTP_201_CREATED,
         message="Interview session initialized",
         details={"topic": session.topic, "difficulty": session.difficulty, "status": session.status},
@@ -87,7 +95,10 @@ async def start_interview(payload: StartInterviewRequest) -> StartInterviewRespo
 
 
 @router.get("/{interview_id}", response_model=InterviewStateResponse)
-async def get_interview_state(interview_id: str) -> InterviewStateResponse:
+async def get_interview_state(
+    interview_id: str,
+    current_user: UserRecord = Depends(get_current_user),
+) -> InterviewStateResponse:
     try:
         UUID(interview_id)
     except ValueError as exc:
@@ -96,20 +107,7 @@ async def get_interview_state(interview_id: str) -> InterviewStateResponse:
             detail="Invalid interview_id format.",
         ) from exc
 
-    session = session_store.get_session(interview_id)
-    if session is None:
-        log_event(
-            level="warning",
-            event="interview_not_found",
-            action="get_interview_state",
-            interview_id=interview_id,
-            status_code=status.HTTP_404_NOT_FOUND,
-            message="Interview session not found",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Interview session not found.",
-        )
+    session = get_owned_session(interview_id, current_user, "get_interview_state")
 
     log_event(
         event="interview_state_fetched",
@@ -141,21 +139,11 @@ async def get_interview_state(interview_id: str) -> InterviewStateResponse:
 
 
 @router.post("/message", response_model=MessageResponse)
-async def submit_answer(payload: MessageRequest) -> MessageResponse:
-    session = session_store.get_session(payload.interview_id)
-    if session is None:
-        log_event(
-            level="warning",
-            event="interview_not_found",
-            action="submit_answer",
-            interview_id=payload.interview_id,
-            status_code=status.HTTP_404_NOT_FOUND,
-            message="Interview session not found when submitting answer",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Interview session not found.",
-        )
+async def submit_answer(
+    payload: MessageRequest,
+    current_user: UserRecord = Depends(get_current_user),
+) -> MessageResponse:
+    session = get_owned_session(payload.interview_id, current_user, "submit_answer")
 
     if session.lock.locked():
         log_event(
@@ -302,21 +290,11 @@ async def submit_answer(payload: MessageRequest) -> MessageResponse:
 
 
 @router.post("/end", response_model=EndInterviewResponse)
-async def end_interview(payload: EndInterviewRequest) -> EndInterviewResponse:
-    session = session_store.get_session(payload.interview_id)
-    if session is None:
-        log_event(
-            level="warning",
-            event="interview_not_found",
-            action="end_interview",
-            interview_id=payload.interview_id,
-            status_code=status.HTTP_404_NOT_FOUND,
-            message="Interview session not found when ending interview",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Interview session not found.",
-        )
+async def end_interview(
+    payload: EndInterviewRequest,
+    current_user: UserRecord = Depends(get_current_user),
+) -> EndInterviewResponse:
+    session = get_owned_session(payload.interview_id, current_user, "end_interview")
 
     async with session.lock:
         if session.status != "completed":

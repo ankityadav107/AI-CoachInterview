@@ -1,9 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Loader2, Play, RotateCcw } from "lucide-react";
+import { AlertCircle, Loader2, Lock, Play, RotateCcw } from "lucide-react";
 
+import { useAuth } from "@/context/AuthContext";
 import { ApiClientError, startInterview } from "@/lib/api";
 import { logAction, logClientError } from "@/lib/telemetry";
 import {
@@ -51,6 +53,7 @@ export function InterviewSetupCard({
   topicTriggerRef,
 }: InterviewSetupCardProps) {
   const router = useRouter();
+  const { isAuthenticated, isLoading } = useAuth();
   const [customTopic, setCustomTopic] = useState("");
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("Medium");
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -83,6 +86,13 @@ export function InterviewSetupCard({
   }
 
   async function handleStartInterview() {
+    if (isLoading) {
+      return;
+    }
+    if (!isAuthenticated) {
+      router.push("/login?next=/");
+      return;
+    }
     if (submitLockRef.current || isStarting) {
       return;
     }
@@ -293,19 +303,36 @@ export function InterviewSetupCard({
           )}
 
           <div className="flex items-center justify-end pt-1">
-            <Button type="submit" size="lg" disabled={isStarting} className="w-full sm:w-auto">
-              {isStarting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>Starting Interview...</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4" aria-hidden="true" />
-                  <span>Begin Interview</span>
-                </>
-              )}
-            </Button>
+            {!isLoading && !isAuthenticated ? (
+              <div className="flex w-full flex-col gap-3 rounded-lg border bg-muted/40 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Lock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span>Sign in to launch and isolate your personal interview session.</span>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/register">Create Account</Link>
+                  </Button>
+                  <Button asChild size="sm">
+                    <Link href="/login">Sign In</Link>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button type="submit" size="lg" disabled={isStarting || isLoading} className="w-full sm:w-auto">
+                {isStarting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    <span>Starting Interview...</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4" aria-hidden="true" />
+                    <span>Begin Interview</span>
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </form>
       </CardContent>

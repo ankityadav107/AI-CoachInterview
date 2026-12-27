@@ -3,6 +3,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { saveStoredSession } from "@/lib/constants";
+import { saveAuthState } from "@/lib/auth";
+import { AuthProvider } from "@/context/AuthContext";
 import InterviewRoomPage from "@/app/interview/[id]/page";
 
 const pushMock = vi.fn();
@@ -10,7 +12,8 @@ const INTERVIEW_ID = "22222222-2222-4222-8222-222222222222";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: INTERVIEW_ID }),
-  useRouter: () => ({ push: pushMock }),
+  usePathname: () => `/interview/${INTERVIEW_ID}`,
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
 }));
 
 function seedActiveSession() {
@@ -38,6 +41,18 @@ describe("InterviewRoomPage", () => {
     vi.restoreAllMocks();
     pushMock.mockReset();
     window.sessionStorage.clear();
+    window.localStorage.clear();
+    saveAuthState({
+      access_token: "test-token",
+      token_type: "bearer",
+      expires_in: 3600,
+      user: {
+        id: "user-1",
+        name: "Test User",
+        email: "test@example.com",
+        created_at: "2026-12-27T00:00:00Z",
+      },
+    });
   });
 
   it("sends answers, prevents duplicate submissions, and handles completion", async () => {
@@ -67,7 +82,11 @@ describe("InterviewRoomPage", () => {
         )
       );
 
-    render(<InterviewRoomPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <InterviewRoomPage />
+      </AuthProvider>
+    );
 
     expect(
       await screen.findByText(/how do discriminated unions help model state machines/i)
@@ -150,7 +169,11 @@ describe("InterviewRoomPage", () => {
         )
       );
 
-    render(<InterviewRoomPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <InterviewRoomPage />
+      </AuthProvider>
+    );
 
     const textarea = await screen.findByLabelText(/your answer/i);
     await user.type(textarea, "Discriminated unions improve type safety.");
