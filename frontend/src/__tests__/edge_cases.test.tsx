@@ -3,6 +3,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { saveStoredReport, saveStoredSession } from "@/lib/constants";
+import { saveAuthState } from "@/lib/auth";
+import { AuthProvider } from "@/context/AuthContext";
 import HomePage from "@/app/page";
 import InterviewRoomPage from "@/app/interview/[id]/page";
 import ReportPage from "@/app/report/[id]/page";
@@ -12,7 +14,8 @@ const SESSION_ID = "55555555-5555-4555-8555-555555555555";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ id: SESSION_ID }),
-  useRouter: () => ({ push: pushMock }),
+  usePathname: () => "/",
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
 }));
 
 describe("Landing, Interview Room, and Report edge cases, XSS safety, and accessibility", () => {
@@ -20,11 +23,27 @@ describe("Landing, Interview Room, and Report edge cases, XSS safety, and access
     vi.restoreAllMocks();
     pushMock.mockReset();
     window.sessionStorage.clear();
+    window.localStorage.clear();
+    saveAuthState({
+      access_token: "test-token",
+      token_type: "bearer",
+      expires_in: 3600,
+      user: {
+        id: "user-1",
+        name: "Test User",
+        email: "test@example.com",
+        created_at: "2026-12-27T00:00:00Z",
+      },
+    });
   });
 
   it("pre-selects topic in InterviewSetupCard when clicking a TopicPreviewGrid pill", async () => {
     const user = userEvent.setup();
-    render(<HomePage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <HomePage />
+      </AuthProvider>
+    );
 
     await user.click(screen.getByRole("button", { name: "PostgreSQL" }));
     expect(screen.getByRole("combobox")).toHaveTextContent("PostgreSQL");
@@ -51,7 +70,11 @@ describe("Landing, Interview Room, and Report edge cases, XSS safety, and access
       )
     );
 
-    const { container } = render(<InterviewRoomPage />);
+    const { container } = render(
+      <AuthProvider revalidateOnMount={false}>
+        <InterviewRoomPage />
+      </AuthProvider>
+    );
 
     expect(await screen.findByText(/Explain ACID\./)).toBeInTheDocument();
     // Script and img tags must NOT be injected as executable DOM elements
@@ -68,7 +91,11 @@ describe("Landing, Interview Room, and Report edge cases, XSS safety, and access
       })
     );
 
-    render(<InterviewRoomPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <InterviewRoomPage />
+      </AuthProvider>
+    );
 
     expect(await screen.findByText(/interview session unavailable/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /start a new interview/i })).toHaveAttribute("href", "/");
@@ -115,7 +142,11 @@ describe("Landing, Interview Room, and Report edge cases, XSS safety, and access
         )
       );
 
-    render(<InterviewRoomPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <InterviewRoomPage />
+      </AuthProvider>
+    );
 
     const textarea = await screen.findByLabelText(/your answer/i);
     await user.type(textarea, "Pydantic validates data via type hints.");
@@ -171,7 +202,11 @@ describe("Landing, Interview Room, and Report edge cases, XSS safety, and access
     });
 
     const fetchSpy = vi.spyOn(global, "fetch");
-    render(<ReportPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <ReportPage />
+      </AuthProvider>
+    );
 
     expect(await screen.findByText("76")).toBeInTheDocument();
     expect(screen.getByText("Good")).toBeInTheDocument();
@@ -194,7 +229,11 @@ describe("Landing, Interview Room, and Report edge cases, XSS safety, and access
       })
     );
 
-    render(<ReportPage />);
+    render(
+      <AuthProvider revalidateOnMount={false}>
+        <ReportPage />
+      </AuthProvider>
+    );
 
     expect(await screen.findByText("Interview Session Not Found")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /retry evaluation/i })).not.toBeInTheDocument();

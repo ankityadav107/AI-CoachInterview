@@ -17,16 +17,33 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from main import app  # noqa: E402
+from services.auth_store import auth_store, login_rate_limiter, register_rate_limiter  # noqa: E402
 from services.session_store import session_store  # noqa: E402
 
 
 class SecurityLimitsAndConcurrencyTests(unittest.TestCase):
     def setUp(self) -> None:
         session_store.clear()
+        auth_store.clear()
+        login_rate_limiter.clear()
+        register_rate_limiter.clear()
         self.client = TestClient(app, raise_server_exceptions=False)
+        reg = self.client.post(
+            "/api/auth/register",
+            json={
+                "name": "Security Tester",
+                "email": "security@example.com",
+                "password": "TestPassword1",
+            },
+        )
+        token = reg.json()["access_token"]
+        self.client.headers.update({"Authorization": f"Bearer {token}"})
 
     def tearDown(self) -> None:
         session_store.clear()
+        auth_store.clear()
+        login_rate_limiter.clear()
+        register_rate_limiter.clear()
 
     def test_strict_schema_rejects_extra_fields_and_prompt_injection_attempts(self) -> None:
         # Reject extra fields on /start
@@ -254,9 +271,15 @@ class SecurityLimitsAndConcurrencyTests(unittest.TestCase):
 class AsyncConcurrencyTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         session_store.clear()
+        auth_store.clear()
+        login_rate_limiter.clear()
+        register_rate_limiter.clear()
 
     async def asyncTearDown(self) -> None:
         session_store.clear()
+        auth_store.clear()
+        login_rate_limiter.clear()
+        register_rate_limiter.clear()
 
     @patch("services.llm_service.generate_interview_report")
     @patch("services.llm_service.get_next_interviewer_message")
@@ -285,8 +308,18 @@ class AsyncConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            reg = await ac.post(
+                "/api/auth/register",
+                json={
+                    "name": "Async Tester",
+                    "email": "async@example.com",
+                    "password": "TestPassword1",
+                },
+            )
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
             start = await ac.post(
                 "/api/interview/start",
+                headers=headers,
                 json={"topic": "FastAPI", "difficulty": "Medium"},
             )
             self.assertEqual(start.status_code, 201)
@@ -294,8 +327,16 @@ class AsyncConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
             # Fire two concurrent answer submissions for the same session
             r1, r2 = await asyncio.gather(
-                ac.post("/api/interview/message", json={"interview_id": iid, "answer": "First try"}),
-                ac.post("/api/interview/message", json={"interview_id": iid, "answer": "Second try"}),
+                ac.post(
+                    "/api/interview/message",
+                    headers=headers,
+                    json={"interview_id": iid, "answer": "First try"},
+                ),
+                ac.post(
+                    "/api/interview/message",
+                    headers=headers,
+                    json={"interview_id": iid, "answer": "Second try"},
+                ),
             )
             statuses = sorted([r1.status_code, r2.status_code])
             self.assertEqual(statuses, [200, 409])
@@ -304,8 +345,8 @@ class AsyncConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
             # Fire two concurrent report generations -> lock deduplicates LLM call
             rep1, rep2 = await asyncio.gather(
-                ac.post("/api/report/generate", json={"interview_id": iid}),
-                ac.post("/api/report/generate", json={"interview_id": iid}),
+                ac.post("/api/report/generate", headers=headers, json={"interview_id": iid}),
+                ac.post("/api/report/generate", headers=headers, json={"interview_id": iid}),
             )
             self.assertEqual(rep1.status_code, 200)
             self.assertEqual(rep2.status_code, 200)

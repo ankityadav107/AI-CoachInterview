@@ -16,16 +16,33 @@ if str(BACKEND_DIR) not in sys.path:
 
 from main import app  # noqa: E402
 from services import llm_service  # noqa: E402
+from services.auth_store import auth_store, login_rate_limiter, register_rate_limiter  # noqa: E402
 from services.session_store import session_store  # noqa: E402
 
 
 class InterviewCoachBackendTests(unittest.TestCase):
     def setUp(self) -> None:
         session_store.clear()
+        auth_store.clear()
+        login_rate_limiter.clear()
+        register_rate_limiter.clear()
         self.client = TestClient(app, raise_server_exceptions=False)
+        reg = self.client.post(
+            "/api/auth/register",
+            json={
+                "name": "Test Candidate",
+                "email": "candidate@example.com",
+                "password": "TestPassword1",
+            },
+        )
+        token = reg.json()["access_token"]
+        self.client.headers.update({"Authorization": f"Bearer {token}"})
 
     def tearDown(self) -> None:
         session_store.clear()
+        auth_store.clear()
+        login_rate_limiter.clear()
+        register_rate_limiter.clear()
 
     def test_health_endpoint(self) -> None:
         res = self.client.get("/health")
