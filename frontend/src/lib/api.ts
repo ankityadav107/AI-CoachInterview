@@ -1,14 +1,20 @@
 import type {
+  AuthTokenResponse,
+  AuthUser,
   EndInterviewRequest,
   EndInterviewResponse,
   GenerateReportRequest,
   InterviewReport,
   InterviewStateResponse,
+  LoginRequest,
+  LogoutResponse,
+  RegisterRequest,
   SendMessageRequest,
   SendMessageResponse,
   StartInterviewRequest,
   StartInterviewResponse,
 } from "@/types/interview";
+import { getAccessToken, notifyUnauthorized } from "@/lib/auth";
 import { createRequestId, logClientError } from "@/lib/telemetry";
 
 const DEFAULT_TIMEOUT_MS = 65000;
@@ -83,12 +89,15 @@ async function request<T>(
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   const requestId = createRequestId();
 
+  const token = getAccessToken();
+
   try {
     const response = await fetch(`${getApiBaseUrl()}${path}`, {
       ...init,
       headers: {
         "Content-Type": "application/json",
         "X-Request-ID": requestId,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init.headers || {}),
       },
       signal: controller.signal,
@@ -115,9 +124,18 @@ async function request<T>(
       extractBodyRequestId(parsedBody) || headerRequestId || requestId;
 
     if (!response.ok) {
+      const skipUnauthorizedRedirect =
+        path === "/api/auth/login" ||
+        path === "/api/auth/register" ||
+        path === "/api/auth/logout";
+      if (response.status === 401 && !skipUnauthorizedRedirect) {
+        notifyUnauthorized("expired");
+      }
       const fallback =
         response.status === 404
-          ? "The requested interview session was not found."
+          ? path.startsWith("/api/interview") || path.startsWith("/api/report")
+            ? "The requested interview session was not found."
+            : "The requested resource was not found."
           : `Request failed with status ${response.status}.`;
       const message = extractErrorMessage(parsedBody, fallback);
       const retryable =
@@ -176,6 +194,34 @@ async function request<T>(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+export function registerUser(
+  payload: RegisterRequest
+): Promise<AuthTokenResponse> {
+  return request<AuthTokenResponse>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginUser(payload: LoginRequest): Promise<AuthTokenResponse> {
+  return request<AuthTokenResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logoutUser(): Promise<LogoutResponse> {
+  return request<LogoutResponse>("/api/auth/logout", {
+    method: "POST",
+  });
+}
+
+export function getCurrentUser(): Promise<AuthUser> {
+  return request<AuthUser>("/api/auth/me", {
+    method: "GET",
+  });
 }
 
 export function startInterview(

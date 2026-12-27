@@ -1,3 +1,5 @@
+import { getAccessToken } from "@/lib/auth";
+
 export type TelemetryLevel = "info" | "warn" | "error";
 
 export interface TelemetryOptions {
@@ -71,6 +73,10 @@ export function sendTelemetry(payload: TelemetryPayload, force = false): void {
   };
   if (payload.request_id) {
     headers["X-Request-ID"] = payload.request_id;
+  }
+  const token = getAccessToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
   try {

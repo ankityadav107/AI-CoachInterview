@@ -13,6 +13,7 @@ import {
 } from "@/lib/constants";
 import { logAction, logClientError } from "@/lib/telemetry";
 import type { ChatMessage, InterviewReport } from "@/types/interview";
+import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { EvaluationGrid } from "@/components/report/EvaluationGrid";
 import { ReportActions } from "@/components/report/ReportActions";
 import { ScoreOverviewCard } from "@/components/report/ScoreOverviewCard";
@@ -26,6 +27,14 @@ import {
 } from "@/components/ui/card";
 
 export default function ReportPage() {
+  return (
+    <ProtectedRoute>
+      <ReportPageContent />
+    </ProtectedRoute>
+  );
+}
+
+function ReportPageContent() {
   const params = useParams<{ id: string }>();
   const interviewId = typeof params?.id === "string" ? params.id : "";
 
