@@ -11,11 +11,27 @@ from typing import Any
 request_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "request_id", default=None
 )
+user_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "user_id", default=None
+)
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?i)(password|passphrase|secret|token|authorization|api[_-]?key|cookie|credential)"
+)
 
 _SECRET_PATTERNS = [
     (re.compile(r"gsk_[A-Za-z0-9_-]{8,}"), "[REDACTED_GROQ_KEY]"),
     (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*[^\s,;\"']+"), r"\1=[REDACTED]"),
+    (
+        re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b"),
+        "[REDACTED_JWT]",
+    ),
+    (
+        re.compile(
+            r"""(?i)(["']?(?:api[_-]?key|token|secret|password|passphrase|authorization)["']?\s*[:=]\s*["']?)[^\s,;\"'}]+(["']?)"""
+        ),
+        r"\1[REDACTED]\2",
+    ),
 ]
 
 
@@ -34,7 +50,9 @@ def sanitize_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] | None:
     cleaned: dict[str, Any] = {}
     for key, raw_val in list(metadata.items())[:20]:
         safe_key = str(key)[:64]
-        if isinstance(raw_val, str):
+        if _SENSITIVE_KEY_RE.search(safe_key):
+            cleaned[safe_key] = "[REDACTED]"
+        elif isinstance(raw_val, str):
             cleaned[safe_key] = redact_secrets(raw_val[:500])
         elif isinstance(raw_val, (int, float, bool)) or raw_val is None:
             cleaned[safe_key] = raw_val
@@ -54,6 +72,7 @@ class JsonLogFormatter(logging.Formatter):
             "source": getattr(record, "source", "backend"),
             "event": getattr(record, "event", "log"),
             "request_id": getattr(record, "request_id", None) or request_id_ctx.get(),
+            "user_id": getattr(record, "user_id", None) or user_id_ctx.get(),
             "message": redact_secrets(record.getMessage()),
         }
 
@@ -107,6 +126,7 @@ def log_event(
     route: str | None = None,
     interview_id: str | None = None,
     request_id: str | None = None,
+    user_id: str | None = None,
     status_code: int | None = None,
     duration_ms: int | None = None,
     details: dict[str, Any] | None = None,
@@ -128,6 +148,7 @@ def log_event(
         "route": route,
         "interview_id": interview_id,
         "request_id": request_id or request_id_ctx.get(),
+        "user_id": user_id or user_id_ctx.get(),
         "status_code": status_code,
         "duration_ms": duration_ms,
         "details": sanitize_metadata(details),
